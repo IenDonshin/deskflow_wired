@@ -8,6 +8,8 @@
 #pragma once
 
 const auto kVersion = "@CMAKE_PROJECT_VERSION@";
+const auto kWiredReleaseRepository = "@WIRED_RELEASE_REPOSITORY@";
+const auto kBuildArchitecture = "@BUILD_ARCHITECTURE@";
 const auto kVersionGitSha = "@GIT_SHA_SHORT@";
 const auto kDisplayVersion = @CMAKE_PROJECT_VERSION_TWEAK@
                            ? "@CMAKE_PROJECT_VERSION@ (@GIT_SHA_SHORT@)"

@@ -27,6 +27,7 @@
 #include "gui/Messages.h"
 #include "gui/TlsUtility.h"
 #include "gui/core/CoreProcess.h"
+#include "gui/core/WiredSsh.h"
 #include "gui/ipc/DaemonIpcClient.h"
 #include "gui/widgets/LogDock.h"
 #include "net/FingerprintDatabase.h"
@@ -79,6 +80,8 @@ MainWindow::MainWindow()
       m_actionRestartCore{new QAction(this)},
       m_actionStopCore{new QAction(this)},
       m_actionShowHelp{new QAction(this)},
+      m_actionWired{new QAction(tr("Direct Ethernet"), this)},
+      m_actionWiredSsh{new QAction(tr("Open wired SSH terminal"), this)},
       m_networkMonitor{new NetworkMonitor(this)}
 {
   ui->setupUi(this);
@@ -122,6 +125,10 @@ MainWindow::MainWindow()
   m_actionShowHelp->setIcon(QIcon::fromTheme(QStringLiteral("question")));
   m_actionShowHelp->setMenuRole(QAction::NoRole);
   m_actionShowHelp->setShortcut(QKeySequence::HelpContents);
+  m_actionWired->setCheckable(true);
+  m_actionWired->setChecked(Settings::value(Settings::Wired::Enabled).toBool());
+  m_actionWiredSsh->setCheckable(true);
+  m_actionWiredSsh->setChecked(Settings::value(Settings::Wired::OpenSsh).toBool());
 
   // Setup the Instance Checking
   // In case of a previous crash remove first
@@ -266,6 +273,15 @@ void MainWindow::connectSlots()
   connect(m_actionStartCore, &QAction::triggered, this, &MainWindow::startCore);
   connect(m_actionRestartCore, &QAction::triggered, this, &MainWindow::resetCore);
   connect(m_actionStopCore, &QAction::triggered, this, &MainWindow::stopCore);
+  connect(m_actionWired, &QAction::triggered, this, &MainWindow::configureWiredMode);
+  connect(m_actionWiredSsh, &QAction::triggered, this, [](bool enabled) {
+    Settings::setValue(Settings::Wired::OpenSsh, enabled);
+    Settings::save();
+  });
+  connect(&m_wiredDiscovery, &WiredDiscovery::changed, this, &MainWindow::wiredConnectionChanged);
+  connect(&m_wiredDiscovery, &WiredDiscovery::transportError, this, [this] {
+    statusBar()->showMessage(tr("Could not listen for Deskflow on the wired discovery port."));
+  });
   connect(m_actionShowHelp, &QAction::triggered, this, &MainWindow::showHelpViewer);
 
   // Mac os tray will only show a menu
@@ -301,8 +317,11 @@ void MainWindow::connectSlots()
   connect(m_logDock->toggleViewAction(), &QAction::toggled, this, &MainWindow::toggleLogVisible);
 
   connect(m_statusBar, &StatusBar::requestShowMyFingerprints, this, &MainWindow::showMyFingerprint);
-  connect(m_statusBar, &StatusBar::requestUpdateVersion, this, &MainWindow::openGetNewVersionUrl);
+  connect(m_statusBar, &StatusBar::requestUpdateVersion, &m_versionChecker, &VersionChecker::installLatest);
   connect(&m_versionChecker, &VersionChecker::updateFound, m_statusBar, &StatusBar::updateFound);
+  connect(&m_versionChecker, &VersionChecker::notice, this, [this](const QString &message) {
+    statusBar()->showMessage(message, 10000);
+  });
 
   connect(m_guiDupeChecker, &QLocalServer::newConnection, this, &MainWindow::showAndActivate);
 
@@ -346,6 +365,11 @@ void MainWindow::toggleLogVisible(bool visible)
 
 void MainWindow::settingsChanged(const QString &key)
 {
+  if (key == Settings::Gui::AutoUpdateCheck) {
+    m_versionChecker.setAutomaticChecks(Settings::value(Settings::Gui::AutoUpdateCheck).toBool());
+    return;
+  }
+
   if (key == Settings::Log::Level) {
     m_coreProcess.applyLogLevel();
     return;
@@ -461,11 +485,6 @@ void MainWindow::openAboutDialog()
   about.exec();
 }
 
-void MainWindow::openGetNewVersionUrl() const
-{
-  QDesktopServices::openUrl(QUrl(kUrlDownload));
-}
-
 void MainWindow::openSettings()
 {
   auto dialog = SettingsDialog(this, m_serverConfig);
@@ -511,7 +530,8 @@ void MainWindow::coreModeToggled(bool checked)
 
   qDebug() << QStringLiteral("change mode to: %1").arg(QVariant::fromValue(mode).toString());
 
-  if (m_coreProcess.isStarted() && m_coreProcess.mode() != mode)
+  const auto modeChanged = m_coreProcess.mode() != mode;
+  if (m_coreProcess.isStarted() && modeChanged)
     m_coreProcess.stop();
   m_coreProcess.setMode(mode);
 
@@ -519,6 +539,10 @@ void MainWindow::coreModeToggled(bool checked)
   Settings::save();
 
   updateModeControls();
+  if (modeChanged && m_wiredConfigured && m_wiredDiscovery.running()) {
+    m_wiredDiscovery.stop();
+    configureWiredMode(true);
+  }
 }
 
 void MainWindow::updateModeControls()
@@ -608,12 +632,125 @@ void MainWindow::updateNetworkInfo()
 
 void MainWindow::serverConnectionConfigureClient(const QString &clientName)
 {
+  if (m_wiredDiscovery.running()) {
+    const auto &peer = m_wiredDiscovery.peer();
+    if (peer.name == clientName && !peer.fingerprint.isEmpty() &&
+        peer.fingerprint == Settings::value(Settings::Wired::PeerFingerprint).toString() &&
+        !m_serverConfig.useExternalConfig() && !m_serverConfig.isFull()) {
+      if (!m_serverConfig.computerExists(clientName)) {
+        m_serverConfig.addClient(clientName);
+        m_serverConfig.commit();
+        m_coreProcess.restart();
+      }
+      return;
+    }
+  }
   m_serverConfigDialogVisible = true;
   ServerConfigDialog dialog(this, m_serverConfig);
   if (dialog.addClient(clientName) && dialog.exec() == QDialog::Accepted) {
     m_coreProcess.restart();
   }
   m_serverConfigDialogVisible = false;
+}
+
+void MainWindow::configureWiredMode(bool enabled)
+{
+  m_wiredDiscovery.stop();
+  m_wiredEndpoint.clear();
+  m_lastWiredSsh.clear();
+  m_wiredPendingStart = false;
+  if (m_coreProcess.processState() != ProcessState::Stopped)
+    m_coreProcess.stop();
+
+  Settings::setValue(Settings::Wired::Enabled, enabled);
+  if (!enabled) {
+    if (m_wiredConfigured) {
+      Settings::setValue(Settings::Core::Interface, m_manualInterface);
+      ui->lineHostname->setText(m_manualServer);
+      remoteHostChanged(m_manualServer);
+    }
+    m_wiredConfigured = false;
+    ui->lineHostname->setReadOnly(false);
+    Settings::save();
+    updateModeControls();
+    statusBar()->clearMessage();
+    return;
+  }
+
+  if (!m_wiredConfigured) {
+    m_manualInterface = Settings::value(Settings::Core::Interface).toString();
+    m_manualServer = Settings::value(Settings::Client::RemoteHost).toString();
+  }
+  m_wiredConfigured = true;
+  ui->lineHostname->setReadOnly(true);
+  if (m_coreProcess.mode() == CoreMode::None) {
+#ifdef Q_OS_WIN
+    ui->rbModeServer->setChecked(true);
+#else
+    ui->rbModeClient->setChecked(true);
+#endif
+  }
+
+  Settings::setValue(Settings::Security::TlsEnabled, true);
+  Settings::setValue(Settings::Security::CheckPeers, true);
+  if (Settings::value(Settings::Server::ClipboardSize) == Settings::defaultValue(Settings::Server::ClipboardSize))
+    Settings::setValue(Settings::Server::ClipboardSize, 64);
+  Settings::save();
+  if (!TlsUtility::isCertValid() || m_fingerprint.data.isEmpty()) {
+    statusBar()->showMessage(tr("Could not prepare a TLS certificate for direct Ethernet."));
+    return;
+  }
+
+  toggleCanRunCore(false);
+  statusBar()->showMessage(tr("Waiting for a direct Ethernet connection…"));
+  m_wiredDiscovery.start(
+      m_coreProcess.mode() == CoreMode::Server, Settings::value(Settings::Core::ComputerName).toString(),
+      QString::fromLatin1(m_fingerprint.data.toHex()), Settings::value(Settings::Core::Port).value<quint16>(),
+      Settings::value(Settings::Wired::PeerFingerprint).toString()
+  );
+}
+
+void MainWindow::wiredConnectionChanged()
+{
+  const auto localAddress = m_wiredDiscovery.localAddress();
+  const auto &peer = m_wiredDiscovery.peer();
+  const auto server = m_coreProcess.mode() == CoreMode::Server;
+  QString endpoint;
+  if (!localAddress.isNull()) {
+    if (server)
+      endpoint = localAddress.toString();
+    else if (!peer.address.isNull())
+      endpoint = QStringLiteral("%1:%2").arg(peer.address.toString()).arg(peer.port);
+  }
+  if (peer.address.isNull())
+    m_lastWiredSsh.clear();
+  if (endpoint == m_wiredEndpoint)
+    return;
+  m_wiredEndpoint = endpoint;
+  m_wiredPendingStart = false;
+  if (endpoint.isEmpty()) {
+    if (m_coreProcess.processState() != ProcessState::Stopped)
+      m_coreProcess.stop();
+    toggleCanRunCore(false);
+    statusBar()->showMessage(tr("Waiting for a direct Ethernet connection…"));
+    return;
+  }
+
+  Settings::setValue(Settings::Core::Interface, localAddress.toString());
+  if (!server) {
+    ui->lineHostname->setText(endpoint);
+    remoteHostChanged(endpoint);
+  }
+  Settings::save();
+  updateNetworkInfo();
+  statusBar()->clearMessage();
+  toggleCanRunCore(true);
+  if (m_coreProcess.processState() == ProcessState::Stopped)
+    startCore();
+  else if (m_coreProcess.processState() == ProcessState::Stopping)
+    m_wiredPendingStart = true;
+  else
+    m_coreProcess.restart();
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -640,14 +777,11 @@ void MainWindow::open()
   const auto kCriticalDialogDelay = 100;
   QTimer::singleShot(kCriticalDialogDelay, this, &messages::raiseCriticalDialog);
 
-  if (!Settings::value(Settings::Gui::AutoUpdateCheck).isValid()) {
-    Settings::setValue(Settings::Gui::AutoUpdateCheck, messages::showUpdateCheckOption(this));
-  }
+  m_versionChecker.setAutomaticChecks(Settings::value(Settings::Gui::AutoUpdateCheck).toBool());
 
-  if (Settings::value(Settings::Gui::AutoUpdateCheck).toBool()) {
-    m_versionChecker.checkLatest();
-  } else {
-    qDebug() << "skipping check for new version, disabled";
+  if (m_actionWired->isChecked()) {
+    configureWiredMode(true);
+    return;
   }
 
   if (Settings::value(Settings::Gui::AutoStartCore).toBool()) {
@@ -666,10 +800,17 @@ void MainWindow::createMenuBar()
   m_menuFile->addAction(m_actionQuit);
 
   m_menuEdit->addAction(m_actionSettings);
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+  m_menuEdit->addAction(m_actionWired);
+#endif
+#ifdef Q_OS_WIN
+  m_menuEdit->addAction(m_actionWiredSsh);
+#endif
 
   m_menuView->addAction(m_logDock->toggleViewAction());
 
   m_menuHelp->addAction(m_actionAbout);
+  m_menuHelp->addAction(tr("Check for Updates"), this, [this] { m_versionChecker.checkLatest(true); });
   m_menuHelp->addAction(m_actionShowHelp);
 
   auto menuBar = new QMenuBar(this);
@@ -733,7 +874,7 @@ void MainWindow::setTrayIcon()
 {
   static const auto fallbackPath = QStringLiteral(":/icons/%1-%2/apps/64/%3");
 
-  QString themeIcon = kRevFqdnName;
+  QString themeIcon = QStringLiteral("org.deskflow.deskflow");
   if (!Settings::value(Settings::Gui::SymbolicTrayIcon).toBool()) {
     if (deskflow::platform::isMac())
       m_trayIcon->setIcon(QIcon::fromTheme(themeIcon));
@@ -820,7 +961,8 @@ void MainWindow::handleConnectionRefused(deskflow::core::ConnectionRefusal reaso
 
 void MainWindow::handleMissingKeyboardLayouts(const QString &layouts)
 {
-  if (Settings::value(Settings::Gui::IgnoreMissingKeyboardLayouts).toBool())
+  if (!Settings::value(Settings::Client::LanguageSync).toBool() ||
+      Settings::value(Settings::Gui::IgnoreMissingKeyboardLayouts).toBool())
     return;
 
   QMessageBox msgBox(this);
@@ -843,8 +985,10 @@ void MainWindow::handleMissingKeyboardLayouts(const QString &layouts)
 
 void MainWindow::handlePeerFingerprint(const QString &fingerprint)
 {
-  const auto sha256Text = QString(fingerprint).remove(':');
+  const auto sha256Text = QString(fingerprint).remove(':').toLower();
   const Fingerprint sha256 = {QCryptographicHash::Sha256, QByteArray::fromHex(sha256Text.toLatin1())};
+  if (m_wiredConfigured && m_wiredDiscovery.peer().fingerprint != sha256Text)
+    return;
 
   const bool isClient = m_coreProcess.mode() == CoreMode::Client;
   if ((isClient && m_checkedServers.contains(sha256Text)) || (!isClient && m_checkedClients.contains(sha256Text))) {
@@ -857,6 +1001,11 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint)
 
   if (db.isTrusted(sha256)) {
     qDebug("fingerprint is trusted");
+    if (m_wiredConfigured) {
+      Settings::setValue(Settings::Wired::PeerFingerprint, sha256Text);
+      Settings::save();
+      m_wiredDiscovery.pinPeer(sha256Text);
+    }
     return;
   }
 
@@ -877,9 +1026,17 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint)
       m_coreProcess.stop();
       return;
     }
+    if (m_wiredConfigured) {
+      Settings::setValue(Settings::Wired::PeerFingerprint, sha256Text);
+      Settings::save();
+      m_wiredDiscovery.pinPeer(sha256Text);
+    }
     if (isClient) {
       m_checkedServers.removeAll(sha256Text);
-      m_coreProcess.start();
+      if (m_wiredConfigured && m_coreProcess.processState() != ProcessState::Stopped)
+        m_wiredPendingStart = !m_wiredEndpoint.isEmpty();
+      else if (!m_wiredConfigured || !m_wiredEndpoint.isEmpty())
+        m_coreProcess.start();
     } else {
       m_checkedClients.removeAll(sha256Text);
     }
@@ -948,10 +1105,16 @@ void MainWindow::coreProcessStateChanged(ProcessState state)
 {
   using enum ProcessState;
   updateStatus();
+  if (state == Stopped && m_wiredPendingStart && !m_wiredEndpoint.isEmpty()) {
+    m_wiredPendingStart = false;
+    if (m_coreProcess.processState() == Stopped)
+      startCore();
+    return;
+  }
   if (state == Started) {
     qDebug() << "recording that core has started";
     Settings::setValue(Settings::Gui::AutoStartCore, true);
-    if (m_coreProcess.mode() == CoreMode::Server &&
+    if (!m_wiredConfigured && m_coreProcess.mode() == CoreMode::Server &&
         !Settings::value(Settings::Gui::ShownServerFirstStartMessage).toBool()) {
       qDebug() << "starting core server for first time";
       messages::showFirstServerStartMessage(this);
@@ -1206,6 +1369,17 @@ void MainWindow::serverClientsChanged(const QStringList &clients)
   if (m_coreProcess.mode() != CoreMode::Server || !m_coreProcess.isStarted())
     return;
   m_statusBar->setServerClients(clients);
+#ifdef Q_OS_WIN
+  const auto &peer = m_wiredDiscovery.peer();
+  if (!m_wiredDiscovery.running() || peer.address.isNull() || peer.sshUser.isEmpty() ||
+      !m_actionWiredSsh->isChecked() || !clients.contains(peer.name) ||
+      peer.fingerprint != Settings::value(Settings::Wired::PeerFingerprint).toString() ||
+      peer.fingerprint == m_lastWiredSsh)
+    return;
+  m_lastWiredSsh = peer.fingerprint;
+  if (!openWiredSsh(m_wiredDiscovery.localAddress(), peer))
+    statusBar()->showMessage(tr("The wired SSH terminal could not be started. Check the OpenSSH Client installation."));
+#endif
 }
 
 void MainWindow::daemonIpcClientConnectionFailed()
@@ -1322,6 +1496,8 @@ void MainWindow::showHelpViewer() const
 
 bool MainWindow::canRunCore() const
 {
+  if (m_wiredConfigured && m_wiredEndpoint.isEmpty())
+    return false;
   const auto mode = m_coreProcess.mode();
   const bool isServer = mode == Settings::CoreMode::Server;
   const bool isClient = mode == Settings::CoreMode::Client;

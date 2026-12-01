@@ -1,4 +1,4 @@
-app-id: org.deskflow.deskflow
+app-id: org.deskflow_wired.DeskflowWired
 runtime: org.kde.Platform
 runtime-version: "6.11"
 sdk: org.kde.Sdk
@@ -8,6 +8,10 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --share=network
+  - --filesystem=home:ro
+  - --filesystem=/media:ro
+  - --filesystem=/mnt:ro
+  - --filesystem=/run/media:ro
   - --device=dri
   - --talk-name=org.kde.StatusNotifierWatcher
 cleanup:

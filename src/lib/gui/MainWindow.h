@@ -19,6 +19,7 @@
 #include "config/ServerConfig.h"
 #include "gui/core/CoreProcess.h"
 #include "gui/core/NetworkMonitor.h"
+#include "gui/core/WiredDiscovery.h"
 #include "net/Fingerprint.h"
 
 #ifdef Q_OS_MACOS
@@ -96,7 +97,6 @@ private:
 
   void clearSettings();
   void openAboutDialog();
-  void openGetNewVersionUrl() const;
   void openSettings();
   void startCore();
   void stopCore();
@@ -106,6 +106,8 @@ private:
   void showMyFingerprint();
   void updateSecurityIcon(bool visible);
   void updateNetworkInfo();
+  void configureWiredMode(bool enabled);
+  void wiredConnectionChanged();
 
   void coreModeToggled(bool checked);
   void updateModeControls();
@@ -163,7 +165,7 @@ private:
 
   void serverClientsChanged(const QStringList &clients);
 
-  inline static const auto m_guiSocketName = QStringLiteral("deskflow-gui");
+  inline static const auto m_guiSocketName = QString::fromLatin1(kGuiIpcName);
   inline static const auto m_nameRegEx = QRegularExpression(QStringLiteral("^[\\w\\-_\\.]{0,255}$"));
 
   VersionChecker m_versionChecker;
@@ -202,6 +204,15 @@ private:
   QAction *m_actionRestartCore = nullptr;
   QAction *m_actionStopCore = nullptr;
   QAction *m_actionShowHelp = nullptr;
+  QAction *m_actionWired = nullptr;
+  QAction *m_actionWiredSsh = nullptr;
+  deskflow::gui::WiredDiscovery m_wiredDiscovery;
+  QString m_wiredEndpoint;
+  QString m_lastWiredSsh;
+  QString m_manualInterface;
+  QString m_manualServer;
+  bool m_wiredConfigured = false;
+  bool m_wiredPendingStart = false;
 
   // Network monitoring
   NetworkMonitor *m_networkMonitor = nullptr;

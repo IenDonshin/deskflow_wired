@@ -11,6 +11,7 @@
 #include "platform/XWindowsClipboard.h"
 
 #include "base/Stopwatch.h"
+#include "platform/ClipboardFiles.h"
 #include "platform/XWindowsClipboardBMPConverter.h"
 #include "platform/XWindowsClipboardHTMLConverter.h"
 #include "platform/XWindowsClipboardTextConverter.h"
@@ -18,6 +19,8 @@
 #include "platform/XWindowsClipboardUTF8Converter.h"
 #include "platform/XWindowsUtil.h"
 
+#include <QBuffer>
+#include <QImage>
 #include <X11/Xatom.h>
 #include <algorithm>
 #include <cstring>
@@ -27,6 +30,102 @@
 #endif
 
 #include <vector>
+
+namespace {
+
+class FileSelectionConverter final : public IXWindowsClipboardConverter
+{
+public:
+  FileSelectionConverter(Display *display, bool gnome)
+      : m_atom(XInternAtom(
+            display, gnome ? deskflow::clipboard_files::kGnomeMime : deskflow::clipboard_files::kUriMime, False
+        )),
+        m_gnome(gnome)
+  {
+  }
+
+  IClipboard::Format getFormat() const override
+  {
+    return IClipboard::Format::Files;
+  }
+  Atom getAtom() const override
+  {
+    return m_atom;
+  }
+  int getDataSize() const override
+  {
+    return 8;
+  }
+
+  std::string fromIClipboard(const std::string &data) const override
+  {
+    return deskflow::clipboard_files::toMime(data, m_gnome);
+  }
+
+  std::string toIClipboard(const std::string &data) const override
+  {
+    return deskflow::clipboard_files::fromMime(QByteArrayView(data.data(), data.size()));
+  }
+
+private:
+  Atom m_atom;
+  bool m_gnome;
+};
+
+class PngSelectionConverter final : public IXWindowsClipboardConverter
+{
+public:
+  explicit PngSelectionConverter(Display *display) : m_atom(XInternAtom(display, "image/png", False)), m_bmp(display)
+  {
+  }
+
+  IClipboard::Format getFormat() const override
+  {
+    return IClipboard::Format::Bitmap;
+  }
+  Atom getAtom() const override
+  {
+    return m_atom;
+  }
+  int getDataSize() const override
+  {
+    return 8;
+  }
+
+  std::string fromIClipboard(const std::string &data) const override
+  {
+    if (data.size() <= 40)
+      return {};
+    return transcode(m_bmp.fromIClipboard(data), "BMP", "PNG");
+  }
+
+  std::string toIClipboard(const std::string &data) const override
+  {
+    const auto bmp = transcode(data, "PNG", "BMP");
+    return bmp.empty() ? std::string{} : m_bmp.toIClipboard(bmp);
+  }
+
+private:
+  static std::string transcode(const std::string &data, const char *from, const char *to)
+  {
+    if (data.size() > deskflow::clipboard_files::kMaxBytes)
+      return {};
+    const auto image = QImage::fromData(QByteArray::fromRawData(data.data(), data.size()), from);
+    if (image.isNull())
+      return {};
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    if (!buffer.open(QIODevice::WriteOnly) || !image.convertToFormat(QImage::Format_RGB888).save(&buffer, to) ||
+        bytes.size() > deskflow::clipboard_files::kMaxBytes)
+      return {};
+    return bytes.toStdString();
+  }
+
+  Atom m_atom;
+  XWindowsClipboardBMPConverter m_bmp;
+};
+
+} // namespace
 
 //
 // XWindowsClipboard
@@ -62,7 +161,12 @@ XWindowsClipboard::XWindowsClipboard(Display *display, Window window, ClipboardI
   // add converters, most desired first
   m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display, "text/html"));
   m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display, "application/x-moz-nativehtml"));
+  m_converters.push_back(new PngSelectionConverter(m_display));
   m_converters.push_back(new XWindowsClipboardBMPConverter(m_display));
+  if (id == kClipboardClipboard) {
+    m_converters.push_back(new FileSelectionConverter(m_display, true));
+    m_converters.push_back(new FileSelectionConverter(m_display, false));
+  }
   m_converters.push_back(new XWindowsClipboardUTF8Converter(m_display, "text/plain;charset=UTF-8", true));
   m_converters.push_back(new XWindowsClipboardUTF8Converter(m_display, "text/plain;charset=utf-8", true));
   m_converters.push_back(new XWindowsClipboardUTF8Converter(m_display, "UTF8_STRING"));
@@ -515,6 +619,9 @@ void XWindowsClipboard::icccmFillCache()
 
     // add to clipboard and note we've done it
     m_data[formatID] = converter->toIClipboard(targetData);
+    if ((converter->getFormat() == Format::Files || converter->getFormat() == Format::Bitmap) &&
+        m_data[formatID].empty())
+      continue;
     m_added[formatID] = true;
     LOG(
         (CLOG_DEBUG "added format %d for target %s (%u %s)", formatID,

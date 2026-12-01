@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+[connection]
+id=Deskflow Wired
+uuid=3bc6499e-7a1f-4bbd-898b-af62a5de726e
+type=ethernet
+autoconnect=true
+autoconnect-priority=-999
+
+[ethernet]
+
+[ipv4]
+method=link-local
+never-default=true
+
+[ipv6]
+method=link-local
+never-default=true

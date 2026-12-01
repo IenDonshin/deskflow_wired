@@ -81,6 +81,22 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/.git)
   endif()
 endif()
 
+# Flatpak release builds can carry a tag version even when Git metadata is absent.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/deploy/deskflow-wired-release.repository")
+  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/deploy/deskflow-wired-release.repository" WIRED_RELEASE_INFO LIMIT_COUNT 2)
+  list(LENGTH WIRED_RELEASE_INFO WIRED_RELEASE_LINES)
+  if(WIRED_RELEASE_LINES EQUAL 2)
+    list(GET WIRED_RELEASE_INFO 1 WIRED_RELEASE_VERSION)
+    if(NOT WIRED_RELEASE_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
+      message(FATAL_ERROR "Invalid Deskflow Wired release version")
+    endif()
+    set(DESKFLOW_VERSION_MAJOR "${CMAKE_MATCH_1}")
+    set(DESKFLOW_VERSION_MINOR "${CMAKE_MATCH_2}")
+    set(DESKFLOW_VERSION_PATCH "${CMAKE_MATCH_3}")
+    set(DESKFLOW_VERSION_TWEAK 0)
+  endif()
+endif()
+
 #generate vcpkg file if needed
 if(WIN32)
     if(VCPKG_QT)
@@ -99,11 +115,26 @@ project(
 )
 
 # Define Additional "PROJECT" vars for packaging and metadata
-set(CMAKE_PROJECT_PROPER_NAME "Deskflow")
+set(CMAKE_PROJECT_PROPER_NAME "Deskflow Wired")
+set(DESKFLOW_WIRED_IPC "deskflow-wired")
 set(CMAKE_PROJECT_VENDOR "${CMAKE_PROJECT_PROPER_NAME} Devs")
 set(CMAKE_PROJECT_COPYRIGHT "(C) 2024-2026 ${CMAKE_PROJECT_VENDOR}")
-set(CMAKE_PROJECT_CONTACT "${CMAKE_PROJECT_PROPER_NAME} <maintainers@deskflow.org>")
-set(CMAKE_PROJECT_REV_FQDN "org.deskflow.deskflow")
+set(CMAKE_PROJECT_CONTACT "${CMAKE_PROJECT_PROPER_NAME} contributors")
+set(CMAKE_PROJECT_REV_FQDN "org.deskflow_wired.DeskflowWired")
+
+# The release publisher is embedded in the packages. Local builds can leave it unset.
+set(DESKFLOW_WIRED_RELEASE_REPOSITORY "" CACHE STRING "GitHub owner/deskflow_wired release repository")
+set(WIRED_RELEASE_REPOSITORY "${DESKFLOW_WIRED_RELEASE_REPOSITORY}")
+if(WIRED_RELEASE_REPOSITORY STREQUAL "")
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/deploy/deskflow-wired-release.repository")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/deploy/deskflow-wired-release.repository" WIRED_RELEASE_REPOSITORY LIMIT_COUNT 1)
+  elseif("$ENV{GITHUB_REPOSITORY}" MATCHES "^[A-Za-z0-9][A-Za-z0-9-]*/deskflow_wired$")
+    set(WIRED_RELEASE_REPOSITORY "$ENV{GITHUB_REPOSITORY}")
+  endif()
+endif()
+if(NOT WIRED_RELEASE_REPOSITORY STREQUAL "" AND NOT WIRED_RELEASE_REPOSITORY MATCHES "^[A-Za-z0-9][A-Za-z0-9-]*/deskflow_wired$")
+  message(FATAL_ERROR "The Deskflow Wired update repository must have the format owner/deskflow_wired")
+endif()
 
 #Unset the vars used in the project call
 unset(DESKFLOW_VERSION_MAJOR)

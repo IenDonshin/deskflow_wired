@@ -625,6 +625,12 @@ bool SecureSocket::verifyCertFingerprint(const QString &FingerprintDatabasePath)
     return false;
 
   const auto fingerprint = deskflow::formatSSLFingerprint(sha256.data, false);
+  const auto wiredPeer = Settings::value(Settings::Wired::PeerFingerprint).toString();
+  if (Settings::value(Settings::Wired::Enabled).toBool() && !wiredPeer.isEmpty() &&
+      wiredPeer != QString::fromLatin1(sha256.data.toHex())) {
+    LOG_WARN("TLS peer does not match the paired wired computer");
+    return false;
+  }
   LOG_DEBUG("peer fingerprint: %s", qPrintable(fingerprint));
   ipcSendToClient("peerFingerprint", fingerprint);
 

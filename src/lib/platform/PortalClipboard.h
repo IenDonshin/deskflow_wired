@@ -7,6 +7,7 @@
 #pragma once
 
 #include "deskflow/IClipboard.h"
+#include "platform/ClipboardFiles.h"
 
 #include <QByteArray>
 
@@ -27,6 +28,8 @@ public:
 
   // Listed in preference order: richer formats first.
   static constexpr SupportedMime kSupportedMimes[] = {
+      {clipboard_files::kGnomeMime, IClipboard::Format::Files},
+      {clipboard_files::kUriMime, IClipboard::Format::Files},
       {"image/png", IClipboard::Format::Bitmap},
       {"text/plain;charset=utf-8", IClipboard::Format::Text},
       {"text/plain", IClipboard::Format::Text},

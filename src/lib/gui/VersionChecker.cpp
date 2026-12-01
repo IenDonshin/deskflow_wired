@@ -9,121 +9,207 @@
 #include "common/Settings.h"
 #include "common/VersionInfo.h"
 
-#include <QLocale>
+#include <QCryptographicHash>
+#include <QDesktopServices>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
-#include <QNetworkRequest>
-#include <QProcess>
 #include <QRegularExpression>
-#include <climits>
+#include <QTemporaryDir>
+#include <QVersionNumber>
 
-VersionChecker::VersionChecker(QObject *parent) : QObject(parent), m_network{new QNetworkAccessManager(this)}
+#include <chrono>
+#include <memory>
+#include <utility>
+
+namespace {
+using namespace std::chrono_literals;
+
+constexpr auto kReleaseLimit = 2 * 1024 * 1024;
+#ifdef Q_OS_WIN
+constexpr auto kInstallerLimit = 256 * 1024 * 1024;
+#endif
+
+QNetworkRequest updateRequest(const QUrl &url)
 {
-  connect(m_network, &QNetworkAccessManager::finished, this, &VersionChecker::replyFinished, Qt::UniqueConnection);
+  QNetworkRequest request(url);
+  request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Deskflow-Wired/%1").arg(kVersion));
+  request.setTransferTimeout(30s);
+  return request;
+}
+} // namespace
+
+VersionChecker::VersionChecker(QObject *parent) : QObject(parent), m_network(new QNetworkAccessManager(this))
+{
+  m_timer.setInterval(std::chrono::duration_cast<std::chrono::milliseconds>(12h));
+  connect(&m_timer, &QTimer::timeout, this, [this] { checkLatest(); });
 }
 
-void VersionChecker::checkLatest() const
+void VersionChecker::setAutomaticChecks(bool enabled)
 {
-  const QString url = Settings::value(Settings::Gui::UpdateCheckUrl).toString();
-  qDebug("checking for updates at: %s", qPrintable(url));
-  auto request = QNetworkRequest(url);
-  auto userAgent = QString("%1 %2 on %3").arg(kAppName, kVersion, QSysInfo::prettyProductName());
-  request.setHeader(QNetworkRequest::UserAgentHeader, userAgent);
-  request.setRawHeader("X-Deskflow-Version", kVersion);
-  request.setRawHeader("X-Deskflow-Language", qPrintable(QLocale::system().name()));
-  m_network->get(request);
+  if (!enabled || !*kWiredReleaseRepository || QFile::exists(QStringLiteral("/.flatpak-info"))) {
+    m_timer.stop();
+    return;
+  }
+  if (!m_timer.isActive()) {
+    m_timer.start();
+    checkLatest();
+  }
 }
 
-void VersionChecker::replyFinished(QNetworkReply *reply)
+void VersionChecker::checkLatest(bool manual)
 {
-  const auto httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-  if (reply->error() != QNetworkReply::NoError) {
-    qWarning("version check server error: %s", qPrintable(reply->errorString()));
-    qWarning("version check server response: %s", qPrintable(QString(reply->readAll())));
-    qWarning("error checking for updates, http status: %d", httpStatus);
+  const auto repo = QString::fromLatin1(kWiredReleaseRepository);
+  if (repo.isEmpty()) {
+    if (manual)
+      Q_EMIT notice(tr("This build has no Deskflow Wired update repository configured."));
     return;
   }
 
-  qDebug("version check server success, http status: %d", httpStatus);
-
-  const auto newestVersion = QString(reply->readAll());
-  reply->deleteLater();
-  qDebug("version check response: %s", qPrintable(newestVersion));
-
-  if (newestVersion.isEmpty()) {
-    qWarning() << "version check is response is empty";
+  m_manualCheck |= manual;
+  if (m_checking)
     return;
-  }
+  m_checking = true;
 
-  if (compareVersions(kVersion, newestVersion) > 0) {
-    qWarning().noquote() //
-        << QStringLiteral("current version %1 out of date, update available: %2").arg(kVersion, newestVersion);
-    Q_EMIT updateFound(newestVersion);
-  } else {
-    qDebug().noquote() << QStringLiteral("current version %1 is upto date").arg(kVersion);
-  }
-}
-
-int VersionChecker::getStageVersion(QString stage)
-{
-  const char *stableName = "stable";
-  const char *rcName = "rc";
-  const char *betaName = "beta";
-
-  // use max int for stable so it's always the highest value.
-  const int stableValue = INT_MAX;
-  const int rcValue = 2;
-  const int betaValue = 1;
-  const int otherValue = 0;
-
-  if (stage.isEmpty() || stage == stableName) {
-    return stableValue;
-  } else if (stage.startsWith(rcName, Qt::CaseInsensitive)) {
-    static QRegularExpression re("\\d*", QRegularExpression::CaseInsensitiveOption);
-    auto match = re.match(stage);
-    if (match.hasMatch()) {
-      // return the rc value plus the rc number (e.g. 2 + 1)
-      // this should be ok since stable is max int.
-      return rcValue + match.captured(1).toInt();
+  const QUrl url(QStringLiteral("https://api.github.com/repos/%1/releases/latest").arg(repo));
+  auto request = updateRequest(url);
+  request.setRawHeader("Accept", "application/vnd.github+json");
+  request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+  auto *reply = m_network->get(request);
+  reply->setReadBufferSize(kReleaseLimit + 1);
+  connect(reply, &QIODevice::readyRead, this, [reply] {
+    if (reply->bytesAvailable() > kReleaseLimit)
+      reply->abort();
+  });
+  connect(reply, &QNetworkReply::finished, this, [this, reply, repo] {
+    reply->deleteLater();
+    m_checking = false;
+    const auto manual = std::exchange(m_manualCheck, false);
+    if (reply->error() != QNetworkReply::NoError || reply->bytesAvailable() > kReleaseLimit ||
+        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200) {
+      if (manual)
+        Q_EMIT notice(tr("Could not check the Deskflow Wired release repository."));
+      return;
     }
-  } else if (stage == betaName) {
-    return betaValue;
-  }
 
-  return otherValue;
+    const auto release = QJsonDocument::fromJson(reply->readAll()).object();
+    const auto tag = release.value(QStringLiteral("tag_name")).toString();
+    static const QRegularExpression stableTag(QStringLiteral(R"(^v\d+\.\d+\.\d+$)"));
+    const auto version = tag.mid(1);
+    const auto newest = QVersionNumber::fromString(version).normalized();
+    if (!stableTag.match(tag).hasMatch() || newest.isNull() ||
+        release.value(QStringLiteral("draft")) != QJsonValue(false) ||
+        release.value(QStringLiteral("prerelease")) != QJsonValue(false)) {
+      if (manual)
+        Q_EMIT notice(tr("The release repository did not return a stable Deskflow Wired version."));
+      return;
+    }
+    if (newest <= QVersionNumber::fromString(QString::fromLatin1(kVersion)).normalized()) {
+      if (manual)
+        Q_EMIT notice(tr("Deskflow Wired is up to date."));
+      return;
+    }
+
+    const auto releaseBase = QStringLiteral("https://github.com/%1/releases/").arg(repo);
+    m_release = {};
+    m_release.page = QUrl(releaseBase + QStringLiteral("tag/") + tag);
+#ifdef Q_OS_WIN
+    if (!Settings::isPortableMode()) {
+      const auto fileName =
+          QStringLiteral("deskflow-wired-%1-win-%2.msi").arg(version, QString::fromLatin1(kBuildArchitecture));
+      const auto installer = releaseBase + QStringLiteral("download/%1/%2").arg(tag, fileName);
+      static const QRegularExpression checksum(QStringLiteral(R"(^sha256:([0-9a-fA-F]{64})$)"));
+      const auto assets = release.value(QStringLiteral("assets")).toArray();
+      for (const auto &value : assets) {
+        const auto asset = value.toObject();
+        const auto size = asset.value(QStringLiteral("size")).toInteger();
+        const auto digest = checksum.match(asset.value(QStringLiteral("digest")).toString());
+        if (asset.value(QStringLiteral("name")).toString() == fileName &&
+            asset.value(QStringLiteral("browser_download_url")).toString() == installer &&
+            asset.value(QStringLiteral("state")).toString() == QStringLiteral("uploaded") && digest.hasMatch() &&
+            size > 0 && size <= kInstallerLimit) {
+          m_release.installer = QUrl(installer);
+          m_release.fileName = fileName;
+          m_release.sha256 = QByteArray::fromHex(digest.captured(1).toLatin1());
+          m_release.size = size;
+          break;
+        }
+      }
+    }
+#endif
+    Q_EMIT updateFound(version);
+  });
 }
 
-int VersionChecker::compareVersions(const QString &left, const QString &right)
+void VersionChecker::installLatest()
 {
-  if (left.compare(right) == 0)
-    return 0; // versions are same.
+  if (m_downloading || m_release.page.isEmpty())
+    return;
+  const auto release = m_release;
+  if (release.installer.isEmpty()) {
+    QDesktopServices::openUrl(release.page);
+    return;
+  }
 
-  QStringList leftParts = left.split("-");
-  QStringList rightParts = right.split("-");
+  struct Download
+  {
+    QTemporaryDir directory;
+    QFile file;
+    QCryptographicHash hash{QCryptographicHash::Sha256};
+  };
+  auto download = std::make_shared<Download>();
+  if (!download->directory.isValid()) {
+    Q_EMIT notice(tr("Could not create the update download directory."));
+    return;
+  }
+  download->file.setFileName(download->directory.filePath(release.fileName));
+  if (!download->file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+    Q_EMIT notice(tr("Could not write the update installer."));
+    return;
+  }
 
-  QString leftNumber = leftParts.at(0);
-  QString rightNumber = rightParts.at(0);
-
-  QStringList leftNumberParts = leftNumber.split(".");
-  QStringList rightNumberParts = rightNumber.split(".");
-
-  auto leftStagePart = leftParts.size() > 1 ? leftParts.at(1) : "";
-  auto rightStagePart = rightParts.size() > 1 ? rightParts.at(1) : "";
-
-  const int leftMajor = leftNumberParts.at(0).toInt();
-  const int leftMinor = leftNumberParts.at(1).toInt();
-  const int leftPatch = leftNumberParts.at(2).toInt();
-  const int leftStage = getStageVersion(leftStagePart);
-
-  const int rightMajor = rightNumberParts.at(0).toInt();
-  const int rightMinor = rightNumberParts.at(1).toInt();
-  const int rightPatch = rightNumberParts.at(2).toInt();
-  const int rightStage = getStageVersion(rightStagePart);
-
-  const bool rightWins =
-      (rightMajor > leftMajor) || ((rightMajor >= leftMajor) && (rightMinor > leftMinor)) ||
-      ((rightMajor >= leftMajor) && (rightMinor >= leftMinor) && (rightPatch > leftPatch)) ||
-      ((rightMajor >= leftMajor) && (rightMinor >= leftMinor) && (rightPatch >= leftPatch) && (rightStage > leftStage));
-
-  return rightWins ? 1 : -1;
+  m_downloading = true;
+  Q_EMIT notice(tr("Downloading the Deskflow Wired update…"));
+  auto request = updateRequest(release.installer);
+  request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
+  auto *reply = m_network->get(request);
+  reply->setReadBufferSize(128 * 1024);
+  connect(reply, &QNetworkReply::redirected, this, [reply](const QUrl &target) {
+    const auto host = target.host();
+    if (target.scheme() == QStringLiteral("https") && target.userInfo().isEmpty() && target.port(443) == 443 &&
+        (host == QStringLiteral("github.com") || host == QStringLiteral("release-assets.githubusercontent.com") ||
+         host == QStringLiteral("objects.githubusercontent.com")))
+      Q_EMIT reply->redirectAllowed();
+    else
+      reply->abort();
+  });
+  connect(reply, &QIODevice::readyRead, this, [reply, download, release] {
+    const auto data = reply->readAll();
+    if (download->file.pos() + data.size() > release.size || download->file.write(data) != data.size()) {
+      reply->abort();
+      return;
+    }
+    download->hash.addData(data);
+  });
+  connect(reply, &QNetworkReply::finished, this, [this, reply, download, release] {
+    reply->deleteLater();
+    m_downloading = false;
+    const auto written = download->file.pos();
+    const auto flushed = download->file.flush();
+    download->file.close();
+    if (reply->error() != QNetworkReply::NoError || !flushed || written != release.size ||
+        download->hash.result() != release.sha256) {
+      Q_EMIT notice(tr("The update installer could not be downloaded and verified."));
+      return;
+    }
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(download->file.fileName()))) {
+      Q_EMIT notice(tr("Could not start the verified update installer."));
+      return;
+    }
+    download->directory.setAutoRemove(false);
+    Q_EMIT notice(tr("The update installer was opened."));
+  });
 }

@@ -332,16 +332,21 @@ QVariant Settings::defaultValue(const QString &key)
     return QVariant::fromValue(LogLevel::Level::Info).toString();
 
   if (key == Daemon::Elevate)
-    return !Settings::isPortableMode();
-
-  if (key == Gui::UpdateCheckUrl)
-    return kUrlUpdateCheck;
+    return !Settings::isPortableMode() && !Settings::value(Wired::Enabled).toBool();
 
   if (key == Server::ExternalConfigFile)
     return QStringLiteral("%1/%2-server.conf").arg(Settings::settingsPath(), kAppId);
 
   if (key == Core::Port)
     return 24800;
+
+  if (key == Wired::Enabled) {
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    return true;
+#else
+    return false;
+#endif
+  }
 
   if (key == Core::ProcessMode) {
 #ifdef Q_OS_WIN

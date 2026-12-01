@@ -7,31 +7,38 @@
 #pragma once
 
 #include <QObject>
-#include <QString>
+#include <QTimer>
+#include <QUrl>
 
 class QNetworkAccessManager;
-class QNetworkReply;
 
 class VersionChecker : public QObject
 {
   Q_OBJECT
 public:
   explicit VersionChecker(QObject *parent = nullptr);
-  void checkLatest() const;
-public Q_SLOTS:
-  void replyFinished(QNetworkReply *reply);
+  void setAutomaticChecks(bool enabled);
+  void checkLatest(bool manual = false);
+  void installLatest();
+
 Q_SIGNALS:
   void updateFound(const QString &version);
+  void notice(const QString &message);
 
 private:
-  static int compareVersions(const QString &left, const QString &right);
+  struct Release
+  {
+    QUrl page;
+    QUrl installer;
+    QString fileName;
+    QByteArray sha256;
+    qint64 size = 0;
+  };
 
-  /**
-   * \brief Converts a string stage to a integer value
-   * \param stage The string containing the stage version
-   * \return An integer representation of the stage, the higher the number the
-   * more recent the version
-   */
-  static int getStageVersion(QString stage);
-  QNetworkAccessManager *m_network = nullptr;
+  QNetworkAccessManager *m_network;
+  QTimer m_timer;
+  Release m_release;
+  bool m_checking = false;
+  bool m_manualCheck = false;
+  bool m_downloading = false;
 };

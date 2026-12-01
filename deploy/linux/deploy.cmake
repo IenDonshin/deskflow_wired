@@ -7,24 +7,33 @@ set(MY_DIR ${CMAKE_CURRENT_LIST_DIR})
 
 # Install our desktop file
 install(
-  FILES ${MY_DIR}/${CMAKE_PROJECT_REV_FQDN}.desktop
+  FILES ${MY_DIR}/org.deskflow.deskflow.desktop
   DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
+  RENAME ${CMAKE_PROJECT_REV_FQDN}.desktop
 )
 
 # Install our icon
-install(FILES ${MY_DIR}/org.deskflow.deskflow.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps/)
+install(FILES ${MY_DIR}/org.deskflow.deskflow.png
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps/
+  RENAME ${CMAKE_PROJECT_REV_FQDN}.png)
 
 # Install our symbolic icon
 install(
   FILES ${CMAKE_SOURCE_DIR}/src/apps/res/icons/deskflow-light/apps/64/org.deskflow.deskflow-symbolic.svg
   DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/symbolic/apps/
+  RENAME ${CMAKE_PROJECT_REV_FQDN}-symbolic.svg
 )
 
 # Install our metainfo
 install(
-  FILES ${MY_DIR}/${CMAKE_PROJECT_REV_FQDN}.metainfo.xml
+  FILES ${MY_DIR}/org.deskflow.deskflow.metainfo.xml
   DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo/
+  RENAME ${CMAKE_PROJECT_REV_FQDN}.metainfo.xml
 )
+
+configure_file(${MY_DIR}/deskflow-wired-release.json.in ${CMAKE_CURRENT_BINARY_DIR}/deskflow-wired-release.json @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/deskflow-wired-release.json
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/deskflow-wired)
 
 # Prepare PKGBUILD for Arch Linux
 configure_file(
@@ -34,6 +43,12 @@ configure_file(
 )
 
 set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
+set(CPACK_DEBIAN_PACKAGE_NAME "deskflow-wired")
+set(CPACK_DEBIAN_PACKAGE_CONFLICTS "deskflow")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "openssh-server, network-manager")
+set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION TRUE)
+configure_file(${MY_DIR}/deskflow-wired-postinst ${CMAKE_CURRENT_BINARY_DIR}/postinst COPYONLY)
+set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "${CMAKE_CURRENT_BINARY_DIR}/postinst")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-svg-plugins")
 set(CPACK_RPM_PACKAGE_LICENSE "GPLv2")
@@ -72,6 +87,10 @@ if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
   string(REGEX MATCH debian|deepin|uos DEBNAME "${DISTRO_NAME}")
   if((NOT ("${DEBTYPE}" STREQUAL "")) OR (NOT ("${DEBNAME}" STREQUAL "")))
     set(CPACK_GENERATOR "DEB")
+    install(FILES ${MY_DIR}/deskflow-wired.nmconnection
+      DESTINATION /usr/lib/NetworkManager/system-connections
+      PERMISSIONS OWNER_READ OWNER_WRITE)
+    install(FILES ${MY_DIR}/deskflow-wired-autostart.desktop DESTINATION /etc/xdg/autostart)
   endif()
 
   # Check if Rpm-like

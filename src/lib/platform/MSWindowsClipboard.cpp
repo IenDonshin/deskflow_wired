@@ -9,10 +9,180 @@
 #include "platform/MSWindowsClipboard.h"
 
 #include "base/Log.h"
+#include "platform/ClipboardFiles.h"
 #include "platform/MSWindowsClipboardBitmapConverter.h"
 #include "platform/MSWindowsClipboardFacade.h"
 #include "platform/MSWindowsClipboardHTMLConverter.h"
 #include "platform/MSWindowsClipboardUTF16Converter.h"
+#include "platform/MSWindowsHandle.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QScopeGuard>
+#include <Wtsapi32.h>
+#include <cstring>
+#include <shellapi.h>
+#include <shlobj.h>
+
+namespace {
+
+class ClipboardFileUser
+{
+public:
+  ClipboardFileUser()
+  {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+      LOG_WARN("could not open clipboard process token (%lu)", GetLastError());
+      return;
+    }
+    const MSWindowsHandle processToken(token);
+    struct
+    {
+      TOKEN_USER user;
+      BYTE sid[SECURITY_MAX_SID_SIZE];
+    } info{};
+    DWORD size = 0;
+    if (!GetTokenInformation(processToken.get(), TokenUser, &info, sizeof(info), &size)) {
+      LOG_WARN("could not identify clipboard process user (%lu)", GetLastError());
+      return;
+    }
+
+    if (!IsWellKnownSid(info.user.User.Sid, WinLocalSystemSid)) {
+      m_ready = true;
+      return;
+    }
+
+    // The service puts a SYSTEM core in the interactive session. File copies
+    // must use that session's account for both file access and the paste cache.
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session) || !WTSQueryUserToken(session, &token)) {
+      LOG_WARN("could not get clipboard desktop user token (%lu)", GetLastError());
+      return;
+    }
+    const MSWindowsHandle desktopToken(token);
+    PWSTR localAppData = nullptr;
+    const HRESULT status =
+        SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY, desktopToken.get(), &localAppData);
+    const auto freePath = qScopeGuard([localAppData] { CoTaskMemFree(localAppData); });
+    if (FAILED(status) || !localAppData) {
+      LOG_WARN("could not locate clipboard desktop user cache (0x%lx)", static_cast<unsigned long>(status));
+      return;
+    }
+
+    m_directory = QDir(QString::fromWCharArray(localAppData))
+                      .filePath(QCoreApplication::applicationName() + QStringLiteral("/cache/clipboard-files"));
+    m_impersonating = ImpersonateLoggedOnUser(desktopToken.get());
+    if (!m_impersonating)
+      LOG_WARN("could not impersonate clipboard desktop user (%lu)", GetLastError());
+    m_ready = m_impersonating;
+  }
+
+  ClipboardFileUser(const ClipboardFileUser &) = delete;
+  ClipboardFileUser &operator=(const ClipboardFileUser &) = delete;
+
+  ~ClipboardFileUser()
+  {
+    if (m_impersonating && !RevertToSelf())
+      qFatal("could not revert clipboard file impersonation");
+  }
+
+  bool ready() const
+  {
+    return m_ready;
+  }
+  const QString &directory() const
+  {
+    return m_directory;
+  }
+
+private:
+  QString m_directory;
+  bool m_impersonating = false;
+  bool m_ready = false;
+};
+
+class FileDropConverter final : public IMSWindowsClipboardConverter
+{
+public:
+  IClipboard::Format getFormat() const override
+  {
+    return IClipboard::Format::Files;
+  }
+
+  UINT getWin32Format() const override
+  {
+    return CF_HDROP;
+  }
+
+  HANDLE fromIClipboard(const std::string &data) const override
+  {
+    QStringList paths;
+    {
+      const ClipboardFileUser user;
+      if (!user.ready())
+        return nullptr;
+      paths = deskflow::clipboard_files::stage(data, user.directory());
+    }
+    if (paths.isEmpty()) {
+      LOG_WARN("could not stage the received clipboard files");
+      return nullptr;
+    }
+    std::wstring names;
+    for (const auto &path : paths) {
+      names += QDir::toNativeSeparators(path).toStdWString();
+      names.push_back(L'\0');
+    }
+    names.push_back(L'\0');
+    const auto size = names.size() * sizeof(wchar_t);
+    const auto memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(DROPFILES) + size);
+    if (!memory)
+      return nullptr;
+    auto *destination = static_cast<char *>(GlobalLock(memory));
+    if (!destination) {
+      GlobalFree(memory);
+      return nullptr;
+    }
+    DROPFILES header{};
+    header.pFiles = sizeof(header);
+    header.fWide = TRUE;
+    std::memcpy(destination, &header, sizeof(header));
+    std::memcpy(destination + sizeof(header), names.data(), size);
+    GlobalUnlock(memory);
+    return memory;
+  }
+
+  std::string toIClipboard(HANDLE data) const override
+  {
+    const auto drop = static_cast<HDROP>(data);
+    const auto count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
+    if (count == 0 || count > 4096) {
+      LOG_WARN("invalid Windows clipboard file count (%u)", count);
+      return {};
+    }
+    QStringList paths;
+    for (UINT i = 0; i < count; ++i) {
+      const auto length = DragQueryFileW(drop, i, nullptr, 0);
+      if (length == 0 || length > 32767)
+        return {};
+      std::wstring path(length + 1, L'\0');
+      if (DragQueryFileW(drop, i, path.data(), length + 1) != length)
+        return {};
+      paths.append(QString::fromWCharArray(path.data(), length));
+    }
+    const ClipboardFileUser user;
+    if (!user.ready())
+      return {};
+    auto packed = deskflow::clipboard_files::pack(paths);
+    if (packed.empty())
+      LOG_WARN("could not package the selected clipboard files");
+    else
+      LOG_DEBUG("packed %zu bytes of Windows clipboard files", packed.size());
+    return packed;
+  }
+};
+
+} // namespace
 
 //
 // MSWindowsClipboard
@@ -30,6 +200,7 @@ MSWindowsClipboard::MSWindowsClipboard(HWND window)
   m_converters.push_back(new MSWindowsClipboardUTF16Converter);
   m_converters.push_back(new MSWindowsClipboardBitmapConverter);
   m_converters.push_back(new MSWindowsClipboardHTMLConverter);
+  m_converters.push_back(new FileDropConverter);
 }
 
 MSWindowsClipboard::~MSWindowsClipboard()
@@ -187,6 +358,8 @@ std::string MSWindowsClipboard::get(Format format) const
   // get a handle to the clipboard data
   HANDLE win32Data = GetClipboardData(converter->getWin32Format());
   if (win32Data == nullptr) {
+    if (format == Format::Files)
+      LOG_WARN("could not read Windows clipboard file list (%lu)", GetLastError());
     // nb: can't cause this using integ tests; this is only caused when
     // the selected converter returns an invalid format -- which you
     // cannot cause using public functions.

@@ -77,7 +77,10 @@ void DaemonApp::applyWatchdogCommand() const
 
   QSettings config(m_configFile, QSettings::IniFormat);
   const auto coreMode = config.value(Settings::Core::CoreMode).toInt();
-  const auto elevate = config.value(Settings::Daemon::Elevate, !Settings::isPortableMode()).toBool();
+  const auto wiredEnabled =
+      config.value(Settings::Wired::Enabled, Settings::defaultValue(Settings::Wired::Enabled)).toBool();
+  // Windows exposes the desktop user's file clipboard to a core running as that user.
+  const auto elevate = config.value(Settings::Daemon::Elevate, !Settings::isPortableMode() && !wiredEnabled).toBool();
 
   QString modeArg;
   if (coreMode == Settings::CoreMode::Server) {

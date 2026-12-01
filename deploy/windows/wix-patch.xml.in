@@ -2,8 +2,8 @@
   <CPackWiXFragment Id="CM_CP_deskflow_daemon.exe">
     <ServiceInstall
       Id="ServiceInstall"
-      Name="Deskflow"
-      DisplayName="Deskflow"
+      Name="@CMAKE_PROJECT_PROPER_NAME@"
+      DisplayName="@CMAKE_PROJECT_PROPER_NAME@"
       Description="Runs the Core process on secure desktops (UAC prompts, login screen, etc)."
       ErrorControl="normal"
       Start="auto"
@@ -16,13 +16,20 @@
         ThirdFailureActionType="none"
       />
     </ServiceInstall>
-    <ServiceControl Id="ServiceControl" Name="Deskflow" Remove="uninstall" Start="install" Stop="both"/>
+    <ServiceControl Id="ServiceControl" Name="@CMAKE_PROJECT_PROPER_NAME@" Remove="uninstall" Start="install" Stop="both"/>
     <RemoveFile Id="RmOldLog" On="install" Name="deskflow-daemon.log"/>
   </CPackWiXFragment>
 
+  <CPackWiXFragment Id="CM_CP_deskflow.exe">
+    <firewall:FirewallException Id="WiredDiscoveryFirewallException" Name="Deskflow Wired discovery" Program="[INSTALL_ROOT]deskflow.exe"
+        Port="24801" Protocol="udp" Scope="localSubnet"/>
+    <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="DeskflowWired"
+        Type="string" Value="&quot;[INSTALL_ROOT]deskflow.exe&quot;" />
+  </CPackWiXFragment>
+
   <CPackWiXFragment Id="CM_CP_deskflow_core.exe">
-    <firewall:FirewallException Id="ServerFirewallException" Name="Deskflow Server" Program="[INSTALL_ROOT]deskflow-core.exe" Scope="any"/>
-    <firewall:FirewallException Id="ClientFirewallException" Name="Deskflow Client" Program="[INSTALL_ROOT]deskflow-core.exe" Scope="any"/>
+    <firewall:FirewallException Id="WiredServerFirewallException" Name="Deskflow Wired server" Program="[INSTALL_ROOT]deskflow-core.exe" Scope="any"/>
+    <firewall:FirewallException Id="WiredClientFirewallException" Name="Deskflow Wired client" Program="[INSTALL_ROOT]deskflow-core.exe" Scope="any"/>
   </CPackWiXFragment>
 
   <CPackWiXFragment Id="#PRODUCT">

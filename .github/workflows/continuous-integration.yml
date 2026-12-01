@@ -6,7 +6,7 @@ name: Continuous Integration
 
 on:
   push:
-    branches: [master]
+    branches: [master, deskflow-wired]
     tags:
       - "v*"
   pull_request:
@@ -446,10 +446,19 @@ jobs:
       - name: Lint manifest
         run: flatpak-builder-lint manifest deploy/linux/flatpak/org.deskflow.deskflow.yml
 
+      - name: Embed Deskflow Wired update publisher
+        if: endsWith(github.repository, '/deskflow_wired')
+        shell: bash
+        run: |
+          printf '%s\n' "$GITHUB_REPOSITORY" > deploy/deskflow-wired-release.repository
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            printf '%s\n' "${BASH_REMATCH[1]}" >> deploy/deskflow-wired-release.repository
+          fi
+
       - name: Build
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
-          bundle: deskflow-${{env.DESKFLOW_PACKAGE_VERSION}}-linux-${{matrix.flatpak.arch}}.flatpak
+          bundle: deskflow-wired-${{env.DESKFLOW_PACKAGE_VERSION}}-linux-${{matrix.flatpak.arch}}.flatpak
           manifest-path: deploy/linux/flatpak/org.deskflow.deskflow.yml
           cache-key: flatpak-builder-${{matrix.flatpak.arch}}-2.0
           arch: ${{matrix.flatpak.arch}}
@@ -466,8 +475,10 @@ jobs:
 
   release:
     needs: ci-passed
-    if: (github.ref == 'refs/heads/master') || (contains(github.ref, '/tags/v'))
+    if: endsWith(github.repository, '/deskflow_wired') && (github.ref == 'refs/heads/deskflow-wired' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Fancy Checkout
@@ -476,8 +487,18 @@ jobs:
       - name: Get version
         uses: ./.github/actions/get-version
 
+      - name: Validate stable release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: '[[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+
       - name: Download artifacts
         uses: actions/download-artifact@v8
+
+      - name: Collect installer scripts
+        run: |
+          cp deploy/linux/install-deskflow-wired deploy/linux/deskflow-wired-update deploy/linux/deskflow-wired.nmconnection .
+          cp deploy/windows/install-deskflow-wired.ps1 .
 
       - name: Generate package checksums
         id: generate_notes
@@ -486,18 +507,23 @@ jobs:
           mv $GITHUB_WORKSPACE/package-*/deskflow-* .
           rm -rf $GITHUB_WORKSPACE/package-*
           echo "Build: ${{env.DESKFLOW_VERSION }}" > sums.txt
-          sha256sum deskflow-* >> sums.txt
-          export changes=$(git log --abbrev=8 --abbrev-commit --pretty=format:" - %s(%h) by %an" continuous..HEAD)
-          echo -e "## Latest Changes:\n$changes" > changelog.txt
+          sha256sum deskflow-* install-deskflow-wired* >> sums.txt
+          printf '## Latest changes\n' > changelog.txt
+          if git rev-parse --verify --quiet refs/tags/continuous >/dev/null; then
+            git log --abbrev=8 --pretty=format:' - %s (%h)' continuous..HEAD >> changelog.txt
+          fi
 
       - name: Update continuous tag
-        if: (github.ref == 'refs/heads/master') && !(contains(github.ref, '/tags/v'))
-        run: gh release delete continuous --cleanup-tag
+        if: github.ref == 'refs/heads/deskflow-wired'
+        run: |
+          if gh release view continuous >/dev/null 2>&1; then
+            gh release delete continuous --cleanup-tag --yes
+          fi
         env:
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
 
       - name: Deploy continuous
-        if: (github.ref == 'refs/heads/master') && !(contains(github.ref, '/tags/v'))
+        if: github.ref == 'refs/heads/deskflow-wired'
         uses: softprops/action-gh-release@v3
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
@@ -509,6 +535,8 @@ jobs:
           body_path: changelog.txt
           files: |
             deskflow-*
+            install-deskflow-wired
+            install-deskflow-wired.ps1
             sums.txt
 
       - name: Deploy release
@@ -519,16 +547,9 @@ jobs:
           generate_release_notes: true
           make_latest: true
           prerelease: false
+          overwrite_files: false
           files: |
             deskflow-*
+            install-deskflow-wired
+            install-deskflow-wired.ps1
             sums.txt
-
-      - name: Update Homebrewtap
-        shell: bash
-        run: |
-          curl -L -X POST \
-          -H "Accept: application/vnd.github+json" \
-          -H "Authorization: Bearer ${{ secrets.DF_TAP_TOKEN }}" \
-          -H "X-GitHub-Api-Version: 2022-11-28" \
-          https://api.github.com/repos/deskflow/homebrew-tap/dispatches \
-          -d '{"event_type":"update_tap"}'

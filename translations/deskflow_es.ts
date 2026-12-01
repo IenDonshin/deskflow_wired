@@ -743,6 +743,34 @@ Además, verifique que puede %1 el archivo de configuración del servidor: %2</t
         <source>&lt;p&gt;Keyboard layout support requires matching layouts on all computers. The following layouts from the other computer are not installed on this computer:&lt;/p&gt;&lt;p&gt;&lt;b&gt;%1&lt;/b&gt;&lt;/p&gt;&lt;p&gt;Please install them to enable support for these layouts.&lt;/p&gt;</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Direct Ethernet</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open wired SSH terminal</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not listen for Deskflow on the wired discovery port.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not prepare a TLS certificate for direct Ethernet.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Waiting for a direct Ethernet connection…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The wired SSH terminal could not be started. Check the OpenSSH Client installation.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check for Updates</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>NewComputerWidget</name>
@@ -844,15 +872,15 @@ Además, verifique que puede %1 el archivo de configuración del servidor: %2</t
     </message>
     <message>
         <source>No thanks</source>
-        <translation type="unfinished">No, gracias</translation>
+        <translation type="obsolete">No, gracias</translation>
     </message>
     <message>
         <source>Check for updates</source>
-        <translation type="unfinished">Buscar actualizaciones</translation>
+        <translation type="obsolete">Buscar actualizaciones</translation>
     </message>
     <message>
         <source>&lt;p&gt;Would you like to check for updates when %1 starts?&lt;/p&gt;&lt;p&gt;Checking for updates requires an Internet connection.&lt;/p&gt;&lt;p&gt;URL: &lt;pre&gt;%2&lt;/pre&gt;&lt;/p&gt;</source>
-        <translation type="unfinished">&lt;p&gt;¿Desea comprobar si hay actualizaciones cuando se inicie %1?&lt;/p&gt;&lt;p&gt;Para comprobar si hay actualizaciones se requiere una conexión a Internet.&lt;/p&gt;&lt;p&gt;URL: &lt;pre&gt;%2&lt;/pre&gt;&lt;/p&gt;</translation>
+        <translation type="obsolete">&lt;p&gt;¿Desea comprobar si hay actualizaciones cuando se inicie %1?&lt;/p&gt;&lt;p&gt;Para comprobar si hay actualizaciones se requiere una conexión a Internet.&lt;/p&gt;&lt;p&gt;URL: &lt;pre&gt;%2&lt;/pre&gt;&lt;/p&gt;</translation>
     </message>
     <message>
         <source>Background service offline</source>
@@ -1390,6 +1418,49 @@ Al habilitar esta opción, se deshabilitará la interfaz gráfica de usuario (GU
     <message>
         <source>Encryption Disabled</source>
         <translation type="unfinished">Cifrado deshabilitado</translation>
+    </message>
+</context>
+<context>
+    <name>VersionChecker</name>
+    <message>
+        <source>This build has no Deskflow Wired update repository configured.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not check the Deskflow Wired release repository.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The release repository did not return a stable Deskflow Wired version.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deskflow Wired is up to date.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not create the update download directory.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not write the update installer.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloading the Deskflow Wired update…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The update installer could not be downloaded and verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not start the verified update installer.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The update installer was opened.</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

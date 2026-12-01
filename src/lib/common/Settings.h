@@ -75,7 +75,6 @@ public:
     inline static const auto Autohide = QStringLiteral("gui/autoHide");
     inline static const auto AutoStartCore = QStringLiteral("gui/startCoreWithGui");
     inline static const auto AutoUpdateCheck = QStringLiteral("gui/enableUpdateCheck");
-    inline static const auto UpdateCheckUrl = QStringLiteral("gui/updateCheckUrl");
     inline static const auto CloseReminder = QStringLiteral("gui/closeReminder");
     inline static const auto CloseToTray = QStringLiteral("gui/closeToTray");
     inline static const auto LogExpanded = QStringLiteral("gui/logExpanded");
@@ -99,6 +98,12 @@ public:
     inline static const auto Certificate = QStringLiteral("security/certificate");
     inline static const auto KeySize = QStringLiteral("security/keySize");
     inline static const auto TlsEnabled = QStringLiteral("security/tlsEnabled");
+  };
+  struct Wired
+  {
+    inline static const auto Enabled = QStringLiteral("wired/enabled");
+    inline static const auto PeerFingerprint = QStringLiteral("wired/peerFingerprint");
+    inline static const auto OpenSsh = QStringLiteral("wired/openSsh");
   };
   struct Server
   {
@@ -305,7 +310,6 @@ private:
     , Gui::Autohide
     , Gui::AutoStartCore
     , Gui::AutoUpdateCheck
-    , Gui::UpdateCheckUrl
     , Gui::CloseReminder
     , Gui::CloseToTray
     , Gui::LogExpanded
@@ -318,6 +322,9 @@ private:
     , Security::CheckPeers
     , Security::KeySize
     , Security::TlsEnabled
+    , Wired::Enabled
+    , Wired::PeerFingerprint
+    , Wired::OpenSsh
     , Server::ClipboardSize
     , Server::DefaultLockToComputerState
     , Server::DisableLockToComputer
@@ -368,6 +375,7 @@ private:
   // When checking the default values this list contains the ones that default to true.
   inline static const QStringList m_defaultTrueValues = {
       Core::UseHooks
+    , Gui::AutoUpdateCheck
     , Gui::CloseToTray
     , Gui::CloseReminder
     , Gui::LogExpanded
@@ -376,6 +384,7 @@ private:
     , Security::CheckPeers
     , Server::EnableClipboard
     , Server::Win32KeepForeground
+    , Wired::OpenSsh
   };
 
   // Settings saved in our State file

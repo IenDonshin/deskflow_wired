@@ -228,7 +228,14 @@ void PortalClipboard::serveSelectionTransfer(EiClipboard *cache, XdpSession *ses
     raw = QByteArray::fromStdString(cache->get(requested->format));
   cache->close();
 
-  const auto data = encodeFormat(requested->format, raw);
+  const auto data = requested->format == IClipboard::Format::Files
+                        ? QByteArray::fromStdString(
+                              clipboard_files::toMime(
+                                  std::string_view(raw.constData(), raw.size()),
+                                  g_strcmp0(requested->mime, clipboard_files::kGnomeMime) == 0
+                              )
+                          )
+                        : encodeFormat(requested->format, raw);
   if (data.isEmpty()) {
     LOG_DEBUG("clipboard has no data for mime: %s", mime);
     xdp_session_selection_write_done(session, serial, false);
@@ -306,7 +313,8 @@ bool PortalClipboard::readSelectionIntoCache(
       bytes.replace("\r\n", "\n");
     }
 
-    auto data = decodeFormat(entry.format, bytes);
+    auto data = entry.format == IClipboard::Format::Files ? QByteArray::fromStdString(clipboard_files::fromMime(bytes))
+                                                          : decodeFormat(entry.format, bytes);
     if (data.isEmpty())
       continue;
 

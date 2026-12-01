@@ -178,9 +178,13 @@ elseif(UNIX)
 endif()
 
 # wayland.h is included to check for wayland support
-add_library(platform STATIC ${PLATFORM_SOURCES})
+add_library(platform STATIC ${PLATFORM_SOURCES} ClipboardFiles.cpp ClipboardFiles.h)
 
 target_link_libraries(platform PUBLIC client ${libs})
+
+if(WIN32)
+  target_link_libraries(platform PRIVATE shell32)
+endif()
 
 if(UNIX)
   target_link_libraries(platform PRIVATE net app)

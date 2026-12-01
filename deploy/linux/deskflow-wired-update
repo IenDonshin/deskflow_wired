@@ -1,0 +1,165 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+
+"""Install a verified Deskflow Wired user Flatpak from its GitHub release feed."""
+
+import configparser
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+APP = "org.deskflow_wired.DeskflowWired"
+MAX_RELEASE_BYTES = 2 * 1024 * 1024
+MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/deskflow_wired")
+STABLE_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)", re.ASCII)
+VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?", re.ASCII)
+SHA256 = re.compile(r"sha256:([0-9a-f]{64})", re.IGNORECASE)
+
+
+class ReleaseRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, msg, headers, newurl):
+        url = urlsplit(newurl)
+        if (url.scheme != "https" or url.port not in (None, 443) or url.username is not None
+                or url.hostname not in {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}):
+            raise ValueError("Unexpected release asset redirect")
+        return super().redirect_request(request, response, code, msg, headers, newurl)
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, msg, headers, newurl):
+        raise HTTPError(request.full_url, code, "Unexpected release API redirect", headers, response)
+
+
+def request(url, accept):
+    return Request(url, headers={"User-Agent": "Deskflow-Wired-Updater", "Accept": accept})
+
+
+def newest_release(repository):
+    api = f"https://api.github.com/repos/{repository}/releases/latest"
+    try:
+        with build_opener(NoRedirect()).open(request(api, "application/vnd.github+json"), timeout=30) as response:
+            data = response.read(MAX_RELEASE_BYTES + 1)
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+    if len(data) > MAX_RELEASE_BYTES:
+        raise ValueError("Release response is too large")
+    return json.loads(data)
+
+
+def select_asset(release, repository, arch, current):
+    if not isinstance(release, dict) or release.get("draft") is not False or release.get("prerelease") is not False:
+        return None
+    tag = release.get("tag_name")
+    match = STABLE_TAG.fullmatch(tag) if isinstance(tag, str) else None
+    if not match or (*map(int, match.groups()), 0) <= current:
+        return None
+    name = f"deskflow-wired-{tag[1:]}-linux-{arch}.flatpak"
+    url = f"https://github.com/{repository}/releases/download/{tag}/{name}"
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        return None
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        if asset.get("name") != name or asset.get("browser_download_url") != url or asset.get("state") != "uploaded":
+            continue
+        size, digest = asset.get("size"), asset.get("digest")
+        match = SHA256.fullmatch(digest) if isinstance(digest, str) else None
+        if type(size) is int and 0 < size <= MAX_BUNDLE_BYTES and match:
+            return url, size, match[1].lower()
+    return None
+
+
+def download_bundle(asset, destination):
+    url, expected_size, expected_hash = asset
+    received = 0
+    digest = hashlib.sha256()
+    opener = build_opener(ReleaseRedirect())
+    with opener.open(request(url, "application/octet-stream"), timeout=30) as response, destination.open("xb") as output:
+        while block := response.read(128 * 1024):
+            received += len(block)
+            if received > expected_size:
+                raise ValueError("Flatpak bundle exceeds its published size")
+            digest.update(block)
+            output.write(block)
+    if received != expected_size or digest.hexdigest() != expected_hash:
+        raise ValueError("Flatpak bundle failed size or SHA-256 verification")
+
+
+def flatpak_info(option):
+    return subprocess.run(["flatpak", "info", "--user", option, APP], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def bundle_commit(path, expected_ref):
+    import gi
+    gi.require_version("Flatpak", "1.0")
+    from gi.repository import Flatpak, Gio, GLib
+
+    try:
+        bundle = Flatpak.BundleRef.new(Gio.File.new_for_path(str(path)))
+    except GLib.Error as error:
+        raise ValueError("Cannot read the Flatpak bundle") from error
+    if bundle.format_ref() != expected_ref:
+        raise ValueError("The bundle does not match the installed Deskflow Wired app and architecture")
+    return bundle.get_commit()
+
+
+def update():
+    preferences = Path.home() / ".var/app" / APP / "config/Deskflow Wired/Deskflow Wired.conf"
+    settings = configparser.ConfigParser(interpolation=None, strict=False)
+    settings.read(preferences, encoding="utf-8")
+    if not settings.getboolean("gui", "enableUpdateCheck", fallback=True):
+        return
+
+    try:
+        installed_ref = flatpak_info("--show-ref")
+    except subprocess.CalledProcessError:
+        return
+    kind, app, arch, branch = installed_ref.split("/")
+    if kind != "app" or app != APP or arch not in ("x86_64", "aarch64") or branch != "stable":
+        return
+    location = Path(flatpak_info("--show-location"))
+    metadata = location / "files/share/deskflow-wired/deskflow-wired-release.json"
+    if not metadata.is_file():
+        return  # Existing development bundles have no release feed.
+    release = json.loads(metadata.read_text(encoding="utf-8"))
+    repository = release["repository"]
+    if not repository:
+        return
+    if not REPOSITORY.fullmatch(repository):
+        raise ValueError("Invalid Deskflow Wired release repository")
+    version = VERSION.fullmatch(release["version"])
+    if not version:
+        raise ValueError("Invalid installed Deskflow Wired version")
+    current = tuple(int(part or 0) for part in version.groups())
+    asset = select_asset(newest_release(repository), repository, arch, current)
+    if asset is None:
+        return
+
+    with tempfile.TemporaryDirectory(prefix="deskflow-wired-update-") as temporary:
+        path = Path(temporary) / "deskflow-wired.flatpak"
+        download_bundle(asset, path)
+        commit = bundle_commit(path, installed_ref)
+        if flatpak_info("--show-location") != str(location) or commit == flatpak_info("--show-commit"):
+            return
+        subprocess.run(["flatpak", "install", "--user", "--bundle", "--or-update", "--noninteractive", str(path)], check=True)
+        if flatpak_info("--show-commit") != commit:
+            raise ValueError("The verified Flatpak commit was not activated")
+
+
+if __name__ == "__main__":
+    try:
+        update()
+    except (OSError, ValueError, KeyError, TypeError, ImportError, configparser.Error, subprocess.CalledProcessError) as error:
+        print(f"Deskflow Wired update: {error}", file=sys.stderr)
+        sys.exit(1)

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 
 version = 1
-SPDX-PackageName = "deskflow"
-SPDX-PackageSupplier = "Deskflow Devs"
-SPDX-PackageDownloadLocation = "https://github.com/deskflow/deskflow"
+SPDX-PackageName = "deskflow-wired"
+SPDX-PackageSupplier = "Deskflow Wired contributors"
+SPDX-PackageDownloadLocation = "https://github.com/IenDonshin/deskflow_wired"
 
 [[annotations]]
 path = [
@@ -49,7 +49,7 @@ SPDX-FileCopyrightText = "Deskflow Developers"
 SPDX-License-Identifier = "GPL-2.0-only"
 
 [[annotations]]
-path = "src/apps/res/icons/deskflow-**/**/**/**.svg"
+path = ["src/apps/res/icons/deskflow-**/**/**/**.svg", "src/apps/res/icons/deskflow-**/actions/*@*x"]
 SPDX-FileCopyrightText = "Kde Breeze Icons"
 SPDX-License-Identifier = "LGPL-2.1-only"
 
@@ -64,4 +64,24 @@ path = [
  , "src/lib/gui/dialogs/*.ui"
 ]
 SPDX-FileCopyrightText = "Deskflow Developers"
+SPDX-License-Identifier = "GPL-2.0-only WITH LicenseRef-OpenSSL-Exception"
+
+[[annotations]]
+path = [
+  "deploy/linux/deskflow-wired-*",
+  "deploy/linux/deskflow-wired.nmconnection",
+  "deploy/linux/install-deskflow-wired",
+  "deploy/windows/install-deskflow-wired.ps1",
+]
+SPDX-FileCopyrightText = "Deskflow Wired contributors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = [
+  "src/lib/gui/core/WiredDiscovery.*",
+  "src/lib/gui/core/WiredSsh.*",
+  "src/lib/platform/ClipboardFiles.*",
+  "src/unittests/platform/ClipboardFilesTests.cpp",
+]
+SPDX-FileCopyrightText = "Deskflow Wired contributors"
 SPDX-License-Identifier = "GPL-2.0-only WITH LicenseRef-OpenSSL-Exception"

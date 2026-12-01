@@ -4,14 +4,14 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Deskflow
+Name=Deskflow Wired
 Comment=Mouse and keyboard sharing utility
 Exec=deskflow
-Icon=org.deskflow.deskflow
+Icon=org.deskflow_wired.DeskflowWired
 Terminal=false
 Categories=Utility;
 Keywords=keyboard;mouse;sharing;network;share;
-Name[zh_CN]=Deskflow
+Name[zh_CN]=Deskflow Wired
 Comment[zh_CN]=键鼠共享工具
 Keywords[zh_CN]=键盘;鼠标;网络;共享;
 Name[ru]=Deskflow

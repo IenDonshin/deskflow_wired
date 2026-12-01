@@ -1,0 +1,72 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+
+if [ "$#" != 1 ] || [ "$(id -u)" = 0 ]; then
+  echo "Run as your desktop user with the built Deskflow Wired .flatpak bundle." >&2
+  exit 2
+fi
+if [ ! -r "$1" ]; then
+  echo "Cannot read the Deskflow Wired bundle." >&2
+  exit 2
+fi
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+app_id=org.deskflow_wired.DeskflowWired
+if [ ! -r "$here/deskflow-wired-update" ]; then
+  echo "Keep deskflow-wired-update beside the installer." >&2
+  exit 2
+fi
+sudo apt-get install flatpak network-manager openssh-server python3-gi gir1.2-flatpak-1.0
+sudo install -D -o root -g root -m 0600 "$here/deskflow-wired.nmconnection" \
+  /usr/lib/NetworkManager/system-connections/deskflow-wired.nmconnection
+sudo nmcli connection reload
+
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+# Some Flatpak versions report reinstalling the same bundle as an error.
+if ! install_output=$(LC_ALL=C flatpak install --user --bundle --or-update --noninteractive "$1" 2>&1); then
+  if ! printf '%s\n' "$install_output" | grep -Fxq "Error: Failed to install bundle $app_id: $app_id already installed" ||
+    ! flatpak info --user "$app_id" >/dev/null; then
+    printf '%s\n' "$install_output" >&2
+    exit 1
+  fi
+  install_output="$app_id is already installed."
+fi
+printf '%s\n' "$install_output"
+autostart=$HOME/.config/autostart
+mkdir -p "$autostart"
+cat > "$autostart/deskflow-wired.desktop" <<EOF
+[Desktop Entry]
+Name=Deskflow Wired
+Type=Application
+Exec=flatpak run --user $app_id
+Terminal=false
+EOF
+
+install -D -m 0755 "$here/deskflow-wired-update" "$HOME/.local/libexec/deskflow-wired-update"
+units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+mkdir -p "$units"
+cat > "$units/deskflow-wired-update.service" <<'EOF'
+[Unit]
+Description=Check for and install Deskflow Wired Flatpak updates
+
+[Service]
+Type=oneshot
+ExecStart="%h/.local/libexec/deskflow-wired-update"
+EOF
+cat > "$units/deskflow-wired-update.timer" <<'EOF'
+[Unit]
+Description=Check for Deskflow Wired updates twice daily
+
+[Timer]
+OnStartupSec=2min
+OnUnitActiveSec=12h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now deskflow-wired-update.timer
+
+flatpak run --user "$app_id"

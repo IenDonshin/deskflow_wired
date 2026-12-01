@@ -1,5 +1,5 @@
 {
-    "org.deskflow.deskflow": [
+    "org.deskflow_wired.DeskflowWired": [
         "appstream-external-screenshot-url",
         "appstream-screenshots-not-mirrored-in-ostree"
     ]

@@ -1,0 +1,4 @@
+{
+  "repository": "@WIRED_RELEASE_REPOSITORY@",
+  "version": "@CMAKE_PROJECT_VERSION@"
+}
