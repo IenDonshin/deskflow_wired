@@ -341,7 +341,7 @@ QVariant Settings::defaultValue(const QString &key)
     return 24800;
 
   if (key == Wired::Enabled) {
-#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
     return true;
 #else
     return false;

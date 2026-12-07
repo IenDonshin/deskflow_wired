@@ -745,7 +745,7 @@ Additionally, check you are able to %1 the server config file: %2</source>
     </message>
     <message>
         <source>Direct Ethernet</source>
-        <translation type="unfinished"></translation>
+        <translation>网线直连</translation>
     </message>
     <message>
         <source>Open wired SSH terminal</source>
@@ -761,7 +761,7 @@ Additionally, check you are able to %1 the server config file: %2</source>
     </message>
     <message>
         <source>Waiting for a direct Ethernet connection…</source>
-        <translation type="unfinished"></translation>
+        <translation>正在等待网线直连…</translation>
     </message>
     <message>
         <source>The wired SSH terminal could not be started. Check the OpenSSH Client installation.</source>
@@ -770,6 +770,10 @@ Additionally, check you are able to %1 the server config file: %2</source>
     <message>
         <source>Check for Updates</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pair another wired computer</source>
+        <translation>配对另一台有线电脑</translation>
     </message>
 </context>
 <context>

@@ -771,6 +771,10 @@ Además, verifique que puede %1 el archivo de configuración del servidor: %2</t
         <source>Check for Updates</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Pair another wired computer</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>NewComputerWidget</name>

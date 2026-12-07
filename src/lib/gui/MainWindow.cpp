@@ -81,6 +81,7 @@ MainWindow::MainWindow()
       m_actionStopCore{new QAction(this)},
       m_actionShowHelp{new QAction(this)},
       m_actionWired{new QAction(tr("Direct Ethernet"), this)},
+      m_actionWiredPair{new QAction(tr("Pair another wired computer"), this)},
       m_actionWiredSsh{new QAction(tr("Open wired SSH terminal"), this)},
       m_networkMonitor{new NetworkMonitor(this)}
 {
@@ -127,6 +128,7 @@ MainWindow::MainWindow()
   m_actionShowHelp->setShortcut(QKeySequence::HelpContents);
   m_actionWired->setCheckable(true);
   m_actionWired->setChecked(Settings::value(Settings::Wired::Enabled).toBool());
+  m_actionWiredPair->setEnabled(false);
   m_actionWiredSsh->setCheckable(true);
   m_actionWiredSsh->setChecked(Settings::value(Settings::Wired::OpenSsh).toBool());
 
@@ -274,6 +276,12 @@ void MainWindow::connectSlots()
   connect(m_actionRestartCore, &QAction::triggered, this, &MainWindow::resetCore);
   connect(m_actionStopCore, &QAction::triggered, this, &MainWindow::stopCore);
   connect(m_actionWired, &QAction::triggered, this, &MainWindow::configureWiredMode);
+  connect(m_actionWiredPair, &QAction::triggered, this, [this] {
+    Settings::setValue(Settings::Wired::PeerFingerprint);
+    m_checkedServers.clear();
+    m_checkedClients.clear();
+    configureWiredMode(true);
+  });
   connect(m_actionWiredSsh, &QAction::triggered, this, [](bool enabled) {
     Settings::setValue(Settings::Wired::OpenSsh, enabled);
     Settings::save();
@@ -663,6 +671,7 @@ void MainWindow::configureWiredMode(bool enabled)
     m_coreProcess.stop();
 
   Settings::setValue(Settings::Wired::Enabled, enabled);
+  m_actionWiredPair->setEnabled(enabled);
   if (!enabled) {
     if (m_wiredConfigured) {
       Settings::setValue(Settings::Core::Interface, m_manualInterface);
@@ -716,15 +725,17 @@ void MainWindow::wiredConnectionChanged()
   const auto &peer = m_wiredDiscovery.peer();
   const auto server = m_coreProcess.mode() == CoreMode::Server;
   QString endpoint;
-  if (!localAddress.isNull()) {
+  if (!localAddress.isNull() && !peer.address.isNull()) {
     if (server)
       endpoint = localAddress.toString();
-    else if (!peer.address.isNull())
+    else
       endpoint = QStringLiteral("%1:%2").arg(peer.address.toString()).arg(peer.port);
   }
   if (peer.address.isNull())
     m_lastWiredSsh.clear();
-  if (endpoint == m_wiredEndpoint)
+  const auto localIp = localAddress.toString();
+  if (endpoint == m_wiredEndpoint &&
+      (endpoint.isEmpty() || localIp == Settings::value(Settings::Core::Interface).toString()))
     return;
   m_wiredEndpoint = endpoint;
   m_wiredPendingStart = false;
@@ -736,8 +747,11 @@ void MainWindow::wiredConnectionChanged()
     return;
   }
 
-  Settings::setValue(Settings::Core::Interface, localAddress.toString());
-  if (!server) {
+  Settings::setValue(Settings::Core::Interface, localIp);
+  if (server) {
+    m_serverStartIPs = {localIp};
+    m_serverStartSuggestedIP = localIp;
+  } else {
     ui->lineHostname->setText(endpoint);
     remoteHostChanged(endpoint);
   }
@@ -800,8 +814,9 @@ void MainWindow::createMenuBar()
   m_menuFile->addAction(m_actionQuit);
 
   m_menuEdit->addAction(m_actionSettings);
-#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
   m_menuEdit->addAction(m_actionWired);
+  m_menuEdit->addAction(m_actionWiredPair);
 #endif
 #ifdef Q_OS_WIN
   m_menuEdit->addAction(m_actionWiredSsh);
@@ -1020,6 +1035,11 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint)
   FingerprintDialog fingerprintDialog(this, m_fingerprint, mode, sha256);
 
   if (fingerprintDialog.exec() == QDialog::Accepted) {
+    if (m_wiredConfigured && m_wiredDiscovery.peer().fingerprint != sha256Text) {
+      auto &checkedPeers = isClient ? m_checkedServers : m_checkedClients;
+      checkedPeers.removeAll(sha256Text);
+      return;
+    }
     db.addTrusted(sha256);
     if (!db.write(trustedFingerprintDatabase())) {
       qCritical().noquote() << "unable to write fingerprint to db:" << trustedFingerprintDatabase();
@@ -1344,6 +1364,8 @@ void MainWindow::setHostName()
   if (isServer)
     serverConfig().updateServerName();
   applyConfig();
+  if (m_wiredConfigured)
+    configureWiredMode(true);
 }
 
 QString MainWindow::trustedFingerprintDatabase() const

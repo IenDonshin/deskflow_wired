@@ -128,3 +128,9 @@ target_link_libraries(${target}
     net
     Qt6::Widgets
 )
+
+if(APPLE)
+  find_library(CORE_FOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+  find_library(SYSTEM_CONFIGURATION_FRAMEWORK SystemConfiguration REQUIRED)
+  target_link_libraries(${target} PRIVATE ${CORE_FOUNDATION_FRAMEWORK} ${SYSTEM_CONFIGURATION_FRAMEWORK})
+endif()

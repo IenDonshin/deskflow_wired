@@ -1,0 +1,78 @@
+name: macOS DMG test build
+
+on:
+  push:
+    branches: [codex/macos-dmg-test-20261207]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target.arch }} DMG
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - arch: arm64
+            runner: macos-15
+            qt: '6.11.3'
+            deployment: '14'
+          - arch: x86_64
+            runner: macos-15-intel
+            qt: '6.9.3'
+            deployment: '12'
+    env:
+      TARGET_ARCH: ${{ matrix.target.arch }}
+      DEPLOYMENT_TARGET: ${{ matrix.target.deployment }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/install-dependencies
+        with:
+          qt-version: ${{ matrix.target.qt }}
+      - name: Configure and compile
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="$TARGET_ARCH" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+            -DSKIP_BUILD_TESTS=ON -DPACKAGE_VERSION_LABEL=1.27.1-wired-test
+          cmake --build build --parallel 3
+      - name: Test wired discovery
+        run: |
+          ctest --test-dir build/src/unittests \
+            -R '^(WiredDiscoveryTests|NetworkMonitorTests)$' --output-on-failure --timeout 60
+      - name: Create and verify the disk image
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpack --config build/CPackConfig.cmake -G DragNDrop -B dist \
+            -D CPACK_DMG_DS_STORE_SETUP_SCRIPT=
+          image="dist/deskflow-wired-1.27.1-wired-test-macos-$TARGET_ARCH.dmg"
+          test -s "$image"
+          hdiutil verify "$image"
+          mount_dir="$(mktemp -d)"
+          hdiutil attach "$image" -nobrowse -mountpoint "$mount_dir" <<< Y
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          app="$mount_dir/Deskflow.app"
+          test -x "$app/Contents/MacOS/Deskflow"
+          test -x "$app/Contents/MacOS/deskflow-core"
+          test -f "$app/Contents/Resources/translations/deskflow_zh_CN.qm"
+          lipo -verify_arch "$TARGET_ARCH" "$app/Contents/MacOS/Deskflow" "$app/Contents/MacOS/deskflow-core"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/deskflow-core" --version
+          (cd dist && shasum -a 256 ./*.dmg > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deskflow-wired-macos-${{ matrix.target.arch }}
+          path: |
+            dist/*.dmg
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

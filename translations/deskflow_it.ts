@@ -771,6 +771,10 @@ Inoltre, verifica di poter %1 il file di configurazione del server: %2</translat
         <source>Check for Updates</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Pair another wired computer</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>NewComputerWidget</name>

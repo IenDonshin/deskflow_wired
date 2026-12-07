@@ -771,6 +771,10 @@ Additionally, check you are able to %1 the server config file: %2</source>
         <source>Check for Updates</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Pair another wired computer</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>NewComputerWidget</name>

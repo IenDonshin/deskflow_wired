@@ -205,6 +205,7 @@ private:
   QAction *m_actionStopCore = nullptr;
   QAction *m_actionShowHelp = nullptr;
   QAction *m_actionWired = nullptr;
+  QAction *m_actionWiredPair = nullptr;
   QAction *m_actionWiredSsh = nullptr;
   deskflow::gui::WiredDiscovery m_wiredDiscovery;
   QString m_wiredEndpoint;

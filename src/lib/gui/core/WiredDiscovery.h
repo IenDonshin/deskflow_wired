@@ -6,7 +6,9 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QHostAddress>
+#include <QNetworkDatagram>
 #include <QObject>
 #include <QTimer>
 #include <QUdpSocket>
@@ -57,12 +59,17 @@ Q_SIGNALS:
   void transportError();
 
 private:
+  friend class WiredDiscoveryTests;
+
   void announce();
   void receive();
+  void updateInterfaces(QHash<uint, QHostAddress> interfaces);
+  void receiveDatagram(const QNetworkDatagram &datagram);
 
   QTimer m_tick;
   QElapsedTimer m_lastSeen;
   QUdpSocket m_socket;
+  QHash<uint, QHostAddress> m_interfaces;
   QHostAddress m_localAddress;
   uint m_interfaceIndex = 0;
   Peer m_peer;
