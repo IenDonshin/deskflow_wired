@@ -65,8 +65,8 @@ jobs:
           test -x "$app/Contents/MacOS/deskflow-core"
           test -f "$app/Contents/Resources/translations/deskflow_zh_CN.qm"
           test -e "$app/Contents/Frameworks/QtCore.framework/QtCore"
-          lipo -verify_arch "$TARGET_ARCH" "$app/Contents/MacOS/Deskflow"
-          lipo -verify_arch "$TARGET_ARCH" "$app/Contents/MacOS/deskflow-core"
+          test "$(lipo -archs "$app/Contents/MacOS/Deskflow")" = "$TARGET_ARCH"
+          test "$(lipo -archs "$app/Contents/MacOS/deskflow-core")" = "$TARGET_ARCH"
           codesign --verify --deep --strict "$app"
           "$app/Contents/MacOS/deskflow-core" --version
           (cd dist && shasum -a 256 ./*.dmg > SHA256SUMS)
